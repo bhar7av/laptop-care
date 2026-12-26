@@ -18,24 +18,40 @@ if (-not (Get-Command powershell -ErrorAction SilentlyContinue)) {
     $shell = 'pwsh'
 }
 
+function Invoke-Care {
+    param([string[]]$Arguments)
+    # Windows PowerShell 5.1 can turn native stderr (for example powercfg on a
+    # machine without a battery) into a terminating error when redirected, so
+    # keep stderr out of the pipeline and rely on the exit code plus stdout.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $shell -NoProfile -ExecutionPolicy Bypass -File $resolved @Arguments 2>$null | Out-String
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    return [pscustomobject]@{ Output = $output; ExitCode = $code }
+}
+
 # 2. startup command runs and prints expected header.
-$out = & $shell -NoProfile -ExecutionPolicy Bypass -File $resolved startup 2>&1 | Out-String
-if ($LASTEXITCODE -ne 0) { throw ("startup exited with code {0}" -f $LASTEXITCODE) }
-if ($out -notmatch 'Registered startup programs') { throw 'startup output is missing its header' }
+$result = Invoke-Care -Arguments @('startup')
+if ($result.ExitCode -ne 0) { throw ("startup exited with code {0}" -f $result.ExitCode) }
+if ($result.Output -notmatch 'Registered startup programs') { throw 'startup output is missing its header' }
 Write-Host 'OK: startup'
 
 # 3. clean -DryRun never deletes anything and exits cleanly.
-$out = & $shell -NoProfile -ExecutionPolicy Bypass -File $resolved clean -DryRun 2>&1 | Out-String
-if ($LASTEXITCODE -ne 0) { throw ("clean -DryRun exited with code {0}" -f $LASTEXITCODE) }
-if ($out -notmatch 'DRY RUN') { throw 'clean -DryRun output is missing the dry-run banner' }
-if ($out -notmatch 'Would free about') { throw 'clean -DryRun output is missing the estimate line' }
+$result = Invoke-Care -Arguments @('clean', '-DryRun')
+if ($result.ExitCode -ne 0) { throw ("clean -DryRun exited with code {0}" -f $result.ExitCode) }
+if ($result.Output -notmatch 'DRY RUN') { throw 'clean -DryRun output is missing the dry-run banner' }
+if ($result.Output -notmatch 'Would free about') { throw 'clean -DryRun output is missing the estimate line' }
 Write-Host 'OK: clean -DryRun'
 
 # 4. report runs and prints expected header.
-$out = & $shell -NoProfile -ExecutionPolicy Bypass -File $resolved report 2>&1 | Out-String
-if ($LASTEXITCODE -ne 0) { throw ("report exited with code {0}" -f $LASTEXITCODE) }
-if ($out -notmatch 'LaptopCare - laptop health report') { throw 'report output is missing its header' }
-if ($out -notmatch 'CACHES AND JUNK') { throw 'report output is missing the caches section' }
+$result = Invoke-Care -Arguments @('report')
+if ($result.ExitCode -ne 0) { throw ("report exited with code {0}" -f $result.ExitCode) }
+if ($result.Output -notmatch 'LaptopCare - laptop health report') { throw 'report output is missing its header' }
+if ($result.Output -notmatch 'CACHES AND JUNK') { throw 'report output is missing the caches section' }
 Write-Host 'OK: report'
 
 Write-Host 'All smoke tests passed.'
